@@ -28,7 +28,7 @@ router = APIRouter()
 
 PETITION_DAYS = 45  # SDWA 1448(a): petitions for review within 45 days of promulgation
 ORDER = ["clarified", "declined", "partly_adopted", "adopted", "already_required"]  # what matters for a petition first
-LABEL = {"adopted": "Adopted", "partly_adopted": "Partly adopted", "declined": "Rejected", "clarified": "Explained",
+LABEL = {"adopted": "Adopted", "partly_adopted": "Partly adopted", "declined": "Declined", "clarified": "Explained",
          "already_required": "Already in rule"}  # fmt: skip
 
 
@@ -286,7 +286,7 @@ def _inbox_rows(u: dict) -> list[dict]:
                      "text": f"{who} {verb} {whose}, {pid}.", "sub": sub, "rule": pid.split("-")[0], "href": f"/ask/{pid}", "opens": "Ask",
                      "when": last.get("updated_at") or last.get("created_at"), "demo": any(v.get("demo") for v in vs)})  # fmt: skip
 
-    state = {s["id"].split(":", 1)[1]: s for s in P._all("inbox", owner=u["id"])}
+    state = {s["id"].removeprefix(f"{u['id']}:"): s for s in P._all("inbox", owner=u["id"])}  # local ids have a ":" too
     for r in rows:
         s = state.get(r["id"]) or {}
         r["done"] = bool(s.get("done"))

@@ -29,7 +29,12 @@ export async function initAuth() {
     return S.cfg;
   }
   if (S.cfg.authEmulator) {
-    connectAuthEmulator(S.auth, S.cfg.authEmulator, { disableWarnings: true });
+    // localhost and 127.0.0.1 are different sites. A redirect sign-in is stored on the
+    // emulator's host and read back on the page's host, so a mismatch returns to the
+    // page still signed out. Use whichever of the two the page was opened on.
+    const emu = new URL(S.cfg.authEmulator);
+    if (location.hostname === "localhost" || location.hostname === "127.0.0.1") emu.hostname = location.hostname;
+    connectAuthEmulator(S.auth, emu.origin, { disableWarnings: true });
     // local testing only: the emulator accepts any email and password
     window.__oversightSignIn = (email, pw) => signInWithEmailAndPassword(S.auth, email, pw);
   }
@@ -83,6 +88,8 @@ function google() {
   p.setCustomParameters({ prompt: "select_account" });  // people with two Google accounts get to pick
   return p;
 }
+// Resolves with the user after a popup sign-in, or undefined when nobody signed in (popup closed,
+// sign-in failed or unavailable). The redirect path leaves the page and never resolves.
 export async function signIn() {
   if (!S.auth) { toast("Sign-in isn't available right now."); return; }
   document.querySelectorAll(".acct-in, .pitch-in").forEach((b) => { b.disabled = true; b.dataset.label ||= b.innerHTML; b.textContent = "Signing in…"; });
@@ -91,7 +98,8 @@ export async function signIn() {
     // Locally, the emulator's sign-in page as a popup tends to open behind Chrome or in another
     // full-screen Space, so go there by redirect instead. Production keeps the popup.
     if (S.cfg.authEmulator) { await signInWithRedirect(S.auth, google()); return; }
-    await signInWithPopup(S.auth, google());
+    const cred = await signInWithPopup(S.auth, google());
+    return cred.user;
   } catch (e) {
     const code = e?.code || "";
     if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {

@@ -376,7 +376,7 @@ its name. Write the id instead of the name, never both.
 - If the record cannot answer, say what it can answer instead.{about}"""
 
 
-def iris_system(st: Store, c: Caller) -> str:
+def iris_system(st: Store, c: Caller, graph: bool = True) -> str:
     about = ""
     if c.user:
         u = c.user
@@ -398,7 +398,7 @@ def iris_system(st: Store, c: Caller) -> str:
         about = ("\n\nAbout this signed-in user (use it to make answers relevant to them, e.g. point a "
                  "utility to what utilities won; use my_history when they refer to earlier work):\n- " + "\n- ".join(lines))  # fmt: skip
     show = ("- Then call show_on_graph once with the nodes your answer is about, focusing the most relevant "
-            "one. The user sees them light up while you answer.\n") if config.LLM_BACKEND == "vertex" else ""
+            "one. The user sees them light up while you answer.\n") if graph and config.LLM_BACKEND == "vertex" else ""
     return IRIS.format(title=st.meta.get("title"), short=st.short, docket=st.docket, final=st.meta.get("final"),
                        topics=st.stats.get("topics"), about=about, show=show)  # fmt: skip
 
@@ -408,6 +408,7 @@ class Ask(BaseModel):
     docket: str | None = None
     conversation_id: str | None = None
     history: list[dict] | None = None  # signed-out only: the tab's own copy of the chat
+    graph: bool = True  # False from pages without the map: Iris then has no show_on_graph tool
 
 
 def _sse(obj: dict) -> bytes:
@@ -505,7 +506,8 @@ async def ask(body: Ask, request: Request) -> StreamingResponse:
         done = None
         try:
             async for ev in agent.run(
-                system=iris_system(st, c), history=history, prompt=q, srv=tools(st.docket), docket=st.docket,
+                system=iris_system(st, c, graph=body.graph), history=history, prompt=q, srv=tools(st.docket),
+                docket=st.docket, ui=body.graph,
                 history_search=(lambda s: db.search_history(c.user["id"], s)) if c.signed_in else None,
             ):  # fmt: skip
                 if ev["type"] == "done":
@@ -708,6 +710,10 @@ if WEB.exists():
             return _not_found("We don't have that ask.")
         return _page("ask", f"{a['text']} · Undersigned", f"{a['rule']['title']}: what commenters asked, what EPA answered, and the final text.")
 
+    @app.get("/rules")
+    def rules_page():
+        return _page("explore", "Rules · Undersigned", "Search any federal rule: open the ones with a full record, request the rest.")
+
     @app.get("/rules/{key}")
     def grid_page(key: str):
         try:
@@ -741,7 +747,7 @@ if WEB.exists():
         return _page("home", "Your desk · Undersigned")
 
     for _name, _title in (("watchlist", "Watchlist"), ("comments", "My comments"), ("teams", "Team workspace"),
-                          ("explore", "Explore rules"), ("developers", "Developers")):  # fmt: skip
+                          ("explore", "Explore rules"), ("developers", "Developers"), ("requests", "Requests")):  # fmt: skip
         app.add_api_route(f"/{_name}", (lambda n=_name, t=_title: _page(n, f"{t} · Undersigned")), methods=["GET"], include_in_schema=False)
 
     @app.get("/org")

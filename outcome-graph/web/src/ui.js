@@ -61,6 +61,7 @@ export function ruleWhen(r) {
 
 export function pipeline(state, order, labels) {
   if (state === "rejected") return `<div class="pipe-line"><span class="rej">Rejected</span></div>`;
+  if (state === "failed") return `<div class="pipe-line"><span class="rej">Couldn't build</span></div>`;
   const at = order.indexOf(state);
   const short = { waiting: "asked", collect: "collect", split: "split", link: "link", ready: "ready" };
   return `<div class="pipe-line" title="${esc(labels[state])}">${order.map((s, i) => `${i ? "<i></i>" : ""}<span class="${i < at ? "done" : i === at ? (s === "ready" ? "ready" : "now") : ""}">${short[s]}</span>`).join("")}</div>`;
@@ -80,7 +81,7 @@ export function outcomeBar(o) {
 export function gate(main, { title, lede, rows }) {
   main.innerHTML = `<section class="panel gate"><div class="eyebrow">Undersigned</div><h1>${esc(title)}</h1><p>${esc(lede)}</p>
     <table class="tbl"><tbody>${rows.map(([a, b]) => `<tr><td class="nowrap"><b>${esc(a)}</b></td><td class="dim">${esc(b)}</td></tr>`).join("")}</tbody></table>
-    <div class="row-btns">${DEV ? `<a class="btn primary" href="?as=Aidan">Continue as Aidan (dev)</a><a class="btn" href="?as=Aadil">as Aadil</a>` : `<button type="button" class="btn primary" id="gate-in">Sign in</button>`}<a class="btn" href="/explore">Browse rules without an account</a></div>
+    <div class="row-btns">${DEV ? `<a class="btn primary" href="?as=Aidan">Continue as Aidan (dev)</a><a class="btn" href="?as=Aadil">as Aadil</a>` : `<button type="button" class="btn primary" id="gate-in">Sign in</button>`}<a class="btn" href="/rules">Browse rules without an account</a></div>
     ${DEV ? `<p class="note" style="margin:14px 0 0">Local dev: identities are pretend. Add <code class="inl">?as=Name</code> to any URL, or use the switcher in the header.</p>` : ""}</section>`;
   $("#gate-in")?.addEventListener("click", () => signIn());
 }
@@ -105,13 +106,67 @@ export const copyRow = (text) => `<div class="copyrow"><code>${esc(text)}</code>
 export function wireCopy(root = document) { $$("[data-copy]", root).forEach((b) => b.addEventListener("click", () => copy(b.dataset.copy, b))); }
 export const identity = () => devUser();
 
+const PENDING_REQUEST = "ov-pending-request";
+
+/** Remember a request across the sign-in redirect. The emulator always leaves the page. */
+function rememberRequest(docket) {
+  try {
+    sessionStorage.setItem(PENDING_REQUEST, JSON.stringify({ action: "request", docket: docket || "", page: location.pathname }));
+  } catch { /* private mode: sign-in still proceeds, the dialog just does not reopen */ }
+}
+
+function forgetRequest() {
+  try { sessionStorage.removeItem(PENDING_REQUEST); } catch { /* private mode: nothing was stored */ }
+}
+
+/** The pending request for this page, once someone is signed in. Left in place while signed out. */
+export function takePendingRequest(w) {
+  if (!w?.me) return null;
+  let pending = null;
+  try { pending = JSON.parse(sessionStorage.getItem(PENDING_REQUEST) || "null"); } catch { pending = null; }
+  if (!pending || pending.action !== "request" || pending.page !== location.pathname) return null;
+  forgetRequest();
+  return pending;
+}
+
+const SLOTS_FULL = "No requests left. A rejected or finished request frees a slot.";
+
+function slotsLeft(w) {
+  const q = w?.requests;
+  if (!w?.me || !q || typeof q.max !== "number") return null;
+  return Math.max(0, q.max - q.open);
+}
+
+/** True when a signed-in account is at the cap. Shows the same sentence as the page notice. */
+export function slotsFull(w) {
+  if (slotsLeft(w) !== 0) return false;
+  toast(SLOTS_FULL);
+  return true;
+}
+
+/** "N of 3 requests left" for a signed-in account. Empty when signed out. At zero, a warning notice. */
+export function slotsNote(w) {
+  const left = slotsLeft(w);
+  if (left == null) return "";
+  if (left === 0) return `<p class="sf-slots sf-slots-warn">${SLOTS_FULL}</p>`;
+  return `<p class="sf-muted sf-slots">${left} of ${w.requests.max} requests left</p>`;
+}
+
 /** The request-a-rule dialog, used by the catalog and a rule's overview. */
-export function requestDialog(rule, w, done) {
-  if (!w.me) { toast("Sign in to request a rule."); return; }
+export async function requestDialog(rule, w, done) {
+  if (!w?.me) {
+    rememberRequest(rule?.docket);
+    const user = await signIn();
+    // Nobody signed in (the popup was closed): forget the request, so a later sign-in does not open it.
+    if (!user) forgetRequest();
+    return;
+  }
+  if (slotsFull(w)) return;
   const m = modal(`<h3>Request this rule</h3><p><b>${esc(rule.title)}</b><br><span class="mono">${esc(rule.docket)}</span></p>
     <p>An admin approves the request. Then the pipeline runs: collect the comments, split them into passages, link passages to rule sections. Outcomes also needs the agency's response document.</p>
     <label class="fld">Why do you need it?<textarea class="ta" rows="3" maxlength="400" placeholder="We are drafting a comment and want to see what was argued section by section."></textarea></label>
     <label class="fld">Organization<input class="inp" maxlength="80" value="${esc(w.team?.org || "")}"></label>
+    ${slotsNote(w)}
     <div class="row-btns"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="rq-go">Send request</button></div>`);
   $("#rq-go", m.el).addEventListener("click", async () => {
     const r = await api("/api/requests", { json: { docket: rule.docket, why: $("textarea", m.el).value, org: $("input", m.el).value } });

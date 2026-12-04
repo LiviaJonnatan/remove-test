@@ -8,6 +8,33 @@ The project started as campaign detection in MS1. Testing that plan on full dock
 
 MS2 docket: EPA-HQ-OW-2022-0801 (Lead and Copper Rule Improvements, 88 FR 84878). Development docket from MS1: EPA-HQ-OW-2018-0149 (2019 "waters of the United States" rule, 518,473 comments). Transfer docket: EPA-HQ-OAR-2017-0355 (Clean Power Plan repeal).
 
+## Milestone 4: the application
+
+**Oversight** is the app people use. Search federal rules, open one, and see what commenters asked for, how the agency answered each ask in its own words, and what changed in the final rule. Iris answers questions about the record and cites the asks it used.
+
+![Oversight: one rule's overview page](docs/evidence/oversight/rule-overview.png)
+
+Run it with Docker, no keys needed:
+
+```bash
+git clone https://github.com/aidaneichman/AC215_Undersigned.git
+cd AC215_Undersigned
+git checkout milestone4
+touch .env
+docker compose up -d --build oversight-db oversight-auth oversight
+```
+
+Open http://localhost:8080. The three finished rules come with the repository. Sign in with the Google button. It opens the local Auth emulator, a stand-in for Google: add an account with any name and email, then sign in. Sign in as admin@example.com to open the request queue at /admin. Iris and the comment coach need `ANTHROPIC_API_KEY` in `.env`, and everything else works without it. Stop it with `docker compose down`.
+
+| Read this | For |
+|---|---|
+| [`docs/design.md`](docs/design.md) | Wireframes, user flows, architecture, data flow, sequence diagrams, the API and the code layout |
+| [`docs/testing.md`](docs/testing.md) | What is tested, coverage, and how to run every test |
+| [`outcome-graph/README.md`](outcome-graph/README.md) | Oversight in detail: pages, the coach, adding a rule, costs and accuracy |
+| [`docs/evidence/oversight/`](docs/evidence/oversight/README.md) | Screenshots of the app and the API calls behind them |
+
+The whole pipeline plus both web pages also starts with one command, `docker compose up --build`, after the [setup](#setup) below.
+
 Milestone 1 proposal: `main.tex` / `milestone1.tex`. MS1 application mock: `docs/mock.png`. MS2 wireframe: `docs/wireframe.png`.
 
 ## Milestone 3: the linker
@@ -125,7 +152,7 @@ The two runs agree on every test passage, so the seed and the data version repro
 
 The gate rejected it, wrongly. The run gets 318 of 490 right, 0.64898, and the served model's `linker.json` stores the same score rounded to 0.649, so "at least as good" failed on rounding. The check now compares at the stored precision (`no_worse` in `src/linker/promote.py`, with tests), and the same decision rerun on this run promotes it. The run ranks every test passage the same as `in`, which was then served, so the API did not change. `in-pre` (65.5%, stored as 0.6551) replaced `in` on 29 Oct after passing the same gate (`docs/evidence/linker-train/in-pre/promotion.json`).
 
-One gap: the pipeline's train step (`vertex/pipeline.py`) still trains the plain `in` recipe, without `preamble_queries`, so a run today reproduces `in` (64.9% on both runs above) and the gate would refuse it against `in-pre` (65.5%). Updating the step is planned for MS4.
+One gap: the pipeline's train step (`vertex/pipeline.py`) still trains the plain `in` recipe, without `preamble_queries`, so a run today reproduces `in` (64.9% on both runs above) and the gate would refuse it against `in-pre` (65.5%). Updating the step is planned for MS5.
 
 The same gate is the retraining trigger MS5 needs: a new docket's citing letters come in, the pipeline trains, and the API only changes if the new model wins.
 
@@ -297,6 +324,7 @@ api-service/       FastAPI service the frontend calls; cloudrun/ deploys it to C
 linker-train/      Train, evaluate, gate and export the section linker; vertex/ runs it on Vertex AI
 response-index/    Turn the agency's response-to-comments document into data
 argument-graph/    Claims, issues and a review queue from cited passages
+outcome-graph/     Oversight, the application: FastAPI backend, web pages, agent, rule watcher, browser tests
 frontend/          React rule page served by nginx; calls the API through /api
 docs/              Setup, data and evidence; architecture diagrams; MS1 mock-up, MS2 wireframe and figures
 scripts/           Checks and evidence: link_check.py, retrieve_latency.py, miss_analysis.py, attachment audits
@@ -306,10 +334,11 @@ docker-compose.yml One service per container plus ChromaDB
 schema.md          Every file and field the pipeline reads and writes, raw through labels, and why
 docs/setup.md      Running it from a fresh clone: the demo, the full data, every .env setting, troubleshooting
 docs/decisions.md  Why each part is built the way it is, and what it was picked over
+docs/design.md     The application design: screens, architecture, data flow, API, code layout
 docs/testing.md    Test tools, the three layers, coverage, and how to run every test locally
 ```
 
-Each Python container (data-collector, data-processor, campaign-builder, passage-stage, rule-passages, response-index, api-service, argument-graph, linker-train) has its own `Dockerfile`, `pyproject.toml` and `uv.lock` (managed with `uv`), and `src/main.py`. The frontend is a Node build pinned by `package-lock.json`: its `Dockerfile` runs `npm ci` and `npm run build`, and nginx serves the result. The root `pyproject.toml` is the template new containers copy from.
+Each Python container (data-collector, data-processor, campaign-builder, passage-stage, rule-passages, response-index, api-service, argument-graph, linker-train, outcome-graph) has its own `Dockerfile`, `pyproject.toml` and `uv.lock` (managed with `uv`). Each starts from `src/main.py`, except outcome-graph, which starts from `src/server.py`. The frontend is a Node build pinned by `package-lock.json`: its `Dockerfile` runs `npm ci` and `npm run build`, and nginx serves the result. The root `pyproject.toml` is the template new containers copy from.
 
 ### Where the template's folders are
 
@@ -364,7 +393,8 @@ To pull more, empty `RECORD_IDS_FILE`. Then `MAX_RECORDS=50` takes the first 50 
 
 Once up:
 
-- Frontend: http://localhost:3000
+- Oversight, the application: http://localhost:8080
+- Rule page (MS2 and MS3): http://localhost:3000
 - API: http://localhost:8000 (`GET /health` returns `"status": "ok"` and how many rule passages it loaded; interactive docs at `/docs`)
 - ChromaDB: http://localhost:9000
 
@@ -502,6 +532,21 @@ read). It exits non-zero if the processor wrote no letters.
   `scripts/evaluate_containment.py` prints all of these. Details in [`docs/evidence/campaign-builder/containment.md`](docs/evidence/campaign-builder/containment.md).
 - **MinHash** (`src/minhash_grouping.py`). Jaccard similarity of five-word phrases with MinHash LSH. Right
   for near-identical copies; misses personalized ones (above).
+- **Reworded letters (U-17).** Phrase-based grouping does not survive LLM rewording. On the sample, after
+  Claude reworded the 18 grouped campaign letters, containment put 2 of 18 light paraphrases and none of
+  the medium or heavy rewrites with their campaign's original letters. MinHash at 0.5 and 0.8 found none.
+  Light rewrites mostly grouped with each other, so a reworded campaign shows as extra groups or as
+  individual comments. No run grouped letters wrongly. `scripts/reworded_minhash.py` reruns it; details in
+  [`docs/evidence/campaign-builder/reworded.md`](docs/evidence/campaign-builder/reworded.md).
+- **Meaning pass** (`src/meaning_pass.py`, off unless `MEANING_PASS=on`). About 30 letters on the whole lead
+  and copper docket reword a campaign's template and are left ungrouped (`scripts/find_reworded.py`). After
+  containment, this pass compares each short ungrouped letter with every group by bge-small embedding and
+  adds it to a group whose letters say the same thing: cosine to the group's centroid at least 0.93, ahead of
+  the next group by 0.01, at most 500 words. It never starts a group or moves a grouped letter. On the
+  docket it adds 45 letters to 14 groups, including 25 of the 29 reworded letters found by hand, none to a
+  wrong campaign; it finds 15, 13 and 9 of 18 light, medium and heavy U-17 rewrites. The model is in the
+  image. `scripts/evaluate_meaning_pass.py` reruns the numbers; details in
+  [`reworded.md`](docs/evidence/campaign-builder/reworded.md).
 - **Exact match** (`src/exact_match.py`). Two letters are one group when their text is identical after
   normalizing: HTML tags from the API removed, case and punctuation ignored, whitespace collapsed. A group
   is named after its earliest `letter_id`. A letter that matches nothing is an individual comment and gets
@@ -516,7 +561,7 @@ read). It exits non-zero if the processor wrote no letters.
   of one. `score_frames` takes the two parquet tables directly.
 
 ```bash
-cd campaign-builder && uv run pytest && uv run ruff check .        # 56 tests, offline
+cd campaign-builder && uv run pytest && uv run ruff check .        # 78 tests, offline
 uv run python src/exact_match.py --letters ../data/derived/letters/EPA-HQ-OW-2022-0801/letters.parquet --out assignments.parquet --score
 ```
 
@@ -616,7 +661,7 @@ docker compose run --rm rule-passages python src/main.py baseline               
 - Both retrievers take an optional `docket_id`, so a request can be "this letter, from this docket". All configured dockets share the collection, and indexing one never deletes another's chunks. A docket that yields no chunks stops the stage with an error instead of emptying the index.
 - `section_ref` is a path such as `III/D/1` (Roman numeral, letter, number) or `PART 328/§ 328.3`.
 
-**Tests:** `cd rule-passages && uv run pytest` (97 tests, offline, no model download). `uv run ruff check .` is clean. Example run and logs: [`docs/evidence/rule-passages/`](docs/evidence/rule-passages/README.md).
+**Tests:** `cd rule-passages && uv run pytest` (100 tests, offline, no model download). `uv run ruff check .` is clean. Example run and logs: [`docs/evidence/rule-passages/`](docs/evidence/rule-passages/README.md).
 
 ### api-service
 
@@ -884,5 +929,5 @@ which two readers agree.
 | --------- | ------ | --------------------------------------------------------------------- |
 | MS2       | 20 Oct | Containers, one command, DVC, rule passages in ChromaDB, passage stage, baselines, hand check, API and rule page |
 | MS3       | 12 Nov | Shipped: the trained linker, trained on Vertex AI and tracked in W&B; a Vertex AI pipeline with a promotion gate; the API with `POST /link` on Cloud Run; request logging |
-| MS4       | 1 Dec  | Full rule page, CI and tests, reworded-letter stress test, transfer docket, the pipeline's train step on the `in-pre` recipe, the reader (small model, then large when unsure, with the quote check) |
-| MS5       | 15 Dec | GKE, CI/CD, gated retraining, video, blog |
+| MS4       | 1 Dec  | Shipped: Oversight, the application, with rule search, Iris and rule requests; CI with unit, integration and browser tests; the design document; the reworded-letter test |
+| MS5       | 15 Dec | GKE, CI/CD, gated retraining with the pipeline's train step on the `in-pre` recipe, the reader (small model, then large when unsure, with the quote check), transfer docket, video, blog |
